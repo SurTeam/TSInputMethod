@@ -63,3 +63,28 @@ func TestLookupPrefixPrefersShortWeightAcrossLexOrder(t *testing.T) {
 		t.Fatalf("unexpected shortest-first top %#v", got)
 	}
 }
+
+func TestLookupPrefixLimitExpandsBeyondDefault64(t *testing.T) {
+	entries := make([]Entry, 0, 100)
+	for i := 0; i < 100; i++ {
+		entries = append(entries, Entry{
+			Text:      "词" + string(rune('A'+i/26)) + string(rune('a'+i%26)),
+			Syllables: []string{"qi", "yuan"},
+			Weight:    uint32(1000 - i),
+		})
+	}
+	dict := FromEntries(entries)
+	def := dict.LookupPrefix([]string{"qi"}, "y")
+	if len(def) != prefixPerLen {
+		t.Fatalf("default LookupPrefix len = %d want %d", len(def), prefixPerLen)
+	}
+	more := dict.LookupPrefixLimit([]string{"qi"}, "y", 90)
+	if len(more) != 90 {
+		t.Fatalf("LookupPrefixLimit(90) len = %d want 90", len(more))
+	}
+	for i := 0; i < prefixPerLen; i++ {
+		if def[i].Text != more[i].Text {
+			t.Fatalf("prefix mismatch at %d: %s vs %s", i, def[i].Text, more[i].Text)
+		}
+	}
+}

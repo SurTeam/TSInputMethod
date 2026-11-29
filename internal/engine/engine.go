@@ -28,6 +28,10 @@ type ContextDecoder interface {
 	DecodeWithContext(pinyinInput string, effectiveContext string) ([]Candidate, error)
 }
 
+type PageDecoder interface {
+	DecodePage(pinyinInput string, effectiveContext string, offset int, limit int) ([]Candidate, bool, error)
+}
+
 type StubEngine struct{}
 
 func NewStubEngine() *StubEngine {
@@ -48,6 +52,8 @@ func (e *StubEngine) DecodeWithContext(pinyinInput string, _ string) ([]Candidat
 		Score:   0,
 	}}, nil
 }
+
+const engineCandidateLimit = 256
 
 type PinyinEngine struct {
 	decoder     *pinyin.Decoder
@@ -73,7 +79,7 @@ func NewPinyinEngine(dict *dictionary.Dictionary) *PinyinEngine {
 	coord := ranking.NewCoordinator(fused, nil)
 	dictionary.SetValidSyllableFunc(pinyin.IsValidSyllable)
 	eng := &PinyinEngine{
-		decoder:     pinyin.NewDecoder(dict, 96),
+		decoder:     pinyin.NewDecoder(dict, engineCandidateLimit),
 		coordinator: coord,
 		scheme:      pinyin.SchemeFromEnv(),
 		settings:    settings,
@@ -91,7 +97,7 @@ func NewPinyinEngineWithRanking(dict *dictionary.Dictionary, coordinator *rankin
 	}
 	dictionary.SetValidSyllableFunc(pinyin.IsValidSyllable)
 	return &PinyinEngine{
-		decoder:     pinyin.NewDecoder(dict, 96),
+		decoder:     pinyin.NewDecoder(dict, engineCandidateLimit),
 		coordinator: coordinator,
 		scheme:      pinyin.SchemeFromEnv(),
 		settings:    personal.DefaultSettings(),
@@ -377,7 +383,7 @@ func (e *PinyinEngine) DecodeWithContext(pinyinInput string, effectiveContext st
 			raw := e.decoder.DecodeSyllables(path, analyzed.Remainder)
 			lists = append(lists, e.expandEmoji(e.rankRaw(analyzed, raw, effectiveContext)))
 		}
-		return interleaveEngineCandidates(lists, 96), nil
+		return interleaveEngineCandidates(lists, engineCandidateLimit), nil
 	}
 	var raw []pinyin.Candidate
 	if analyzed.FixedSplit {
@@ -390,6 +396,82 @@ func (e *PinyinEngine) DecodeWithContext(pinyinInput string, effectiveContext st
 		raw = e.decoder.Decode(analyzed.Joined)
 	}
 	return e.expandEmoji(e.rankRaw(analyzed, raw, effectiveContext)), nil
+}
+
+func (e *PinyinEngine) DecodePage(pinyinInput string, effectiveContext string, offset int, limit int) ([]Candidate, bool, error) {
+	if e == nil || e.decoder == nil {
+		return nil, false, nil
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = engineCandidateLimit
+	}
+	analyzed := pinyin.AnalyzeInput(e.scheme, pinyinInput)
+	if analyzed.FixedSplit && len(analyzed.SyllableAlts) > 1 {
+		cands, hasMore := e.decodeMultiPathPage(analyzed, effectiveContext, offset, limit)
+		return cands, hasMore, nil
+	}
+	var raw []pinyin.Candidate
+	var hasMore bool
+	if analyzed.FixedSplit {
+		syllables := analyzed.Syllables
+		if len(analyzed.SyllableAlts) > 0 {
+			syllables = analyzed.SyllableAlts[0]
+		}
+		raw, hasMore = e.decoder.DecodeSyllablesPage(syllables, analyzed.Remainder, offset, limit)
+	} else {
+		raw, hasMore = e.decoder.DecodePage(analyzed.Joined, offset, limit)
+	}
+	return e.expandEmoji(e.rankRaw(analyzed, raw, effectiveContext)), hasMore, nil
+}
+
+func (e *PinyinEngine) decodeMultiPathPage(analyzed pinyin.NormalizedInput, effectiveContext string, offset int, limit int) ([]Candidate, bool) {
+	nPaths := len(analyzed.SyllableAlts)
+	lists := make([][]Candidate, nPaths)
+	seenPerPath := make([]map[string]struct{}, nPaths)
+	nextOffsets := make([]int, nPaths)
+	pathHasMore := make([]bool, nPaths)
+	for i := range analyzed.SyllableAlts {
+		seenPerPath[i] = map[string]struct{}{}
+		pathHasMore[i] = true
+	}
+	target := offset + limit + 1
+	for {
+		progressed := false
+		for i, path := range analyzed.SyllableAlts {
+			if !pathHasMore[i] {
+				continue
+			}
+			raw, more := e.decoder.DecodeSyllablesPage(path, analyzed.Remainder, nextOffsets[i], limit)
+			nextOffsets[i] += limit
+			pathHasMore[i] = more
+			if len(raw) > 0 {
+				progressed = true
+				ranked := e.expandEmoji(e.rankRaw(analyzed, raw, effectiveContext))
+				for _, cand := range ranked {
+					if _, dup := seenPerPath[i][cand.Text]; dup {
+						continue
+					}
+					seenPerPath[i][cand.Text] = struct{}{}
+					lists[i] = append(lists[i], cand)
+				}
+			}
+		}
+		merged := interleaveEngineCandidates(lists, target)
+		if len(merged) >= target || !progressed {
+			hasMore := len(merged) > offset+limit
+			if offset >= len(merged) {
+				return nil, false
+			}
+			end := offset + limit
+			if end > len(merged) {
+				end = len(merged)
+			}
+			return merged[offset:end], hasMore
+		}
+	}
 }
 
 func (e *PinyinEngine) expandEmoji(cands []Candidate) []Candidate {
@@ -428,9 +510,11 @@ func (e *PinyinEngine) rankRaw(analyzed pinyin.NormalizedInput, raw []pinyin.Can
 		Candidates: make([]ranking.Candidate, 0, len(raw)),
 		Context:    effectiveContext,
 	}
-	meta := make([]pinyin.Candidate, len(raw))
-	copy(meta, raw)
+	metaByText := make(map[string]pinyin.Candidate, len(raw))
 	for _, item := range raw {
+		if _, exists := metaByText[item.Text]; !exists {
+			metaByText[item.Text] = item
+		}
 		req.Candidates = append(req.Candidates, ranking.Candidate{
 			Text:       item.Text,
 			Comment:    item.Comment,
@@ -448,12 +532,9 @@ func (e *PinyinEngine) rankRaw(analyzed pinyin.NormalizedInput, raw []pinyin.Can
 			Comment: item.Comment,
 			Score:   item.Score,
 		}
-		for _, src := range meta {
-			if src.Text == item.Text {
-				cand.Syllables = append([]string(nil), src.Syllables...)
-				cand.Incomplete = src.Incomplete
-				break
-			}
+		if src, ok := metaByText[item.Text]; ok {
+			cand.Syllables = append([]string(nil), src.Syllables...)
+			cand.Incomplete = src.Incomplete
 		}
 		cand.ConsumedKeys = consumedKeysForCandidate(analyzed, cand)
 		cand.Comment = rawCommentForCandidate(analyzed, cand)
@@ -464,7 +545,7 @@ func (e *PinyinEngine) rankRaw(analyzed pinyin.NormalizedInput, raw []pinyin.Can
 
 func interleaveEngineCandidates(lists [][]Candidate, limit int) []Candidate {
 	if limit <= 0 {
-		limit = 96
+		limit = engineCandidateLimit
 	}
 	indexes := make([]int, len(lists))
 	seen := map[string]struct{}{}

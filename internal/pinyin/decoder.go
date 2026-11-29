@@ -61,13 +61,17 @@ func (d *Decoder) lookupExact(syllables []string) []dictionary.Entry {
 	return dictionary.MergeEntries(system, user)
 }
 
-func (d *Decoder) lookupPrefix(syllables []string, incomplete string) []dictionary.Entry {
+func (d *Decoder) lookupPrefix(syllables []string, incomplete string, limit int) []dictionary.Entry {
 	if d == nil {
 		return nil
 	}
 	var system []dictionary.Entry
 	if d.dict != nil {
-		system = d.dict.LookupPrefix(syllables, incomplete)
+		if limit > 0 {
+			system = d.dict.LookupPrefixLimit(syllables, incomplete, limit)
+		} else {
+			system = d.dict.LookupPrefix(syllables, incomplete)
+		}
 	}
 	var user []dictionary.Entry
 	if d.user != nil {
@@ -77,6 +81,25 @@ func (d *Decoder) lookupPrefix(syllables []string, incomplete string) []dictiona
 }
 
 func (d *Decoder) Decode(input string) []Candidate {
+	seen := d.collectInputCandidates(input, d.limit)
+	if len(seen) == 0 {
+		return nil
+	}
+	return d.finish(seen)
+}
+
+func (d *Decoder) DecodePage(input string, offset, limit int) ([]Candidate, bool) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = d.limit
+	}
+	seen := d.collectInputCandidates(input, offset+limit+1)
+	return sliceSortedCandidates(seen, offset, limit)
+}
+
+func (d *Decoder) collectInputCandidates(input string, prefixLimit int) map[string]Candidate {
 	if d == nil || d.dict == nil || input == "" {
 		return nil
 	}
@@ -89,13 +112,32 @@ func (d *Decoder) Decode(input string) []Candidate {
 			d.collectLattice(seg.Syllables, seen)
 		}
 		if seg.Remainder != "" {
-			d.collectPrefix(seg, seen)
+			d.collectPrefix(seg, prefixLimit, seen)
 		}
+	}
+	return seen
+}
+
+func (d *Decoder) DecodeSyllables(syllables []string, remainder string) []Candidate {
+	seen := d.collectSyllableCandidates(syllables, remainder, d.limit)
+	if len(seen) == 0 {
+		return nil
 	}
 	return d.finish(seen)
 }
 
-func (d *Decoder) DecodeSyllables(syllables []string, remainder string) []Candidate {
+func (d *Decoder) DecodeSyllablesPage(syllables []string, remainder string, offset, limit int) ([]Candidate, bool) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = d.limit
+	}
+	seen := d.collectSyllableCandidates(syllables, remainder, offset+limit+1)
+	return sliceSortedCandidates(seen, offset, limit)
+}
+
+func (d *Decoder) collectSyllableCandidates(syllables []string, remainder string, prefixLimit int) map[string]Candidate {
 	if d == nil || d.dict == nil {
 		return nil
 	}
@@ -108,9 +150,34 @@ func (d *Decoder) DecodeSyllables(syllables []string, remainder string) []Candid
 		d.collectPartialWords(syllables, seen)
 	}
 	if remainder != "" {
-		d.collectPrefix(Segmentation{Syllables: syllables, Remainder: remainder}, seen)
+		d.collectPrefix(Segmentation{Syllables: syllables, Remainder: remainder}, prefixLimit, seen)
 	}
-	return d.finish(seen)
+	return seen
+}
+
+func sliceSortedCandidates(seen map[string]Candidate, offset, limit int) ([]Candidate, bool) {
+	if len(seen) == 0 || limit <= 0 {
+		return nil, false
+	}
+	all := make([]Candidate, 0, len(seen))
+	for _, cand := range seen {
+		if cand.Composed {
+			continue
+		}
+		all = append(all, cand)
+	}
+	if len(all) == 0 || offset >= len(all) {
+		return nil, false
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		return betterCandidate(all[i], all[j])
+	})
+	end := offset + limit
+	hasMore := end < len(all)
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[offset:end], hasMore
 }
 
 func (d *Decoder) DecodeSyllablePaths(paths [][]string, remainder string) []Candidate {
@@ -224,7 +291,7 @@ func (d *Decoder) finish(seen map[string]Candidate) []Candidate {
 		}
 	}
 	for n := maxLen; n >= 1; n-- {
-		appendUnique(filtered[n], exactQuota(n, maxLen))
+		appendUnique(filtered[n], exactQuota(n, maxLen, d.limit))
 	}
 	if hasIncomplete {
 		for n := 1; n <= maxLen; n++ {
@@ -274,17 +341,34 @@ func shortIncompleteQuota(n int) int {
 	return 2
 }
 
-func exactQuota(n, maxLen int) int {
+func exactQuota(n, maxLen, limit int) int {
 	if n <= 1 {
-		return 12
+		if limit <= 36 {
+			return 12
+		}
+		q := limit / 3
+		if q < 12 {
+			q = 12
+		}
+		return q
 	}
 	if n == maxLen {
 		return 1
 	}
-	if n == 2 {
+	if limit <= 36 {
 		return 2
 	}
-	return 2
+	q := limit / 12
+	if maxLen > 4 {
+		perLevel := limit / (maxLen * 2)
+		if perLevel < q {
+			q = perLevel
+		}
+	}
+	if q < 2 {
+		q = 2
+	}
+	return q
 }
 
 func composedQuota(n, maxLen int) int {
@@ -338,20 +422,21 @@ func (d *Decoder) collectExact(syllables []string, seen map[string]Candidate) {
 	if len(syllables) == 0 {
 		return
 	}
+	comment := joinComment(syllables)
 	for _, entry := range d.lookupExact(syllables) {
 		addCandidate(seen, Candidate{
 			Text:      entry.Text,
-			Comment:   joinComment(syllables),
+			Comment:   comment,
 			Score:     int32(clampScore(entry.Weight)),
 			Syllables: append([]string(nil), syllables...),
 		})
 	}
 }
 
-func (d *Decoder) collectPrefix(seg Segmentation, seen map[string]Candidate) {
-	entries := d.lookupPrefix(seg.Syllables, seg.Remainder)
+func (d *Decoder) collectPrefix(seg Segmentation, limit int, seen map[string]Candidate) {
+	entries := d.lookupPrefix(seg.Syllables, seg.Remainder, limit)
 	for i, entry := range entries {
-		if i >= d.limit {
+		if limit > 0 && i >= limit {
 			break
 		}
 		addCandidate(seen, Candidate{
@@ -371,30 +456,16 @@ func (d *Decoder) collectPartialWords(syllables []string, seen map[string]Candid
 	}
 	for end := n - 1; end >= 1; end-- {
 		piece := syllables[:end]
-		entries := d.lookupExact(piece)
-		limitEntries := entries
-		if len(limitEntries) > exactLookupCap(end) {
-			limitEntries = limitEntries[:exactLookupCap(end)]
-		}
-		for _, entry := range limitEntries {
+		comment := joinComment(piece)
+		for _, entry := range d.lookupExact(piece) {
 			addCandidate(seen, Candidate{
 				Text:      entry.Text,
-				Comment:   joinComment(piece),
+				Comment:   comment,
 				Score:     int32(clampScore(entry.Weight)),
 				Syllables: append([]string(nil), piece...),
 			})
 		}
 	}
-}
-
-func exactLookupCap(syllableLen int) int {
-	if syllableLen <= 1 {
-		return 12
-	}
-	if syllableLen == 2 {
-		return 10
-	}
-	return 8
 }
 
 func (d *Decoder) collectLattice(syllables []string, seen map[string]Candidate) {

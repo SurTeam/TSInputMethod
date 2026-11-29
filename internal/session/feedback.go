@@ -7,6 +7,8 @@ type candidateSnapshot struct {
 	EffectiveContext string
 	Generation       uint64
 	Candidates       []engine.Candidate
+	HasMore          bool
+	NextOffset       int
 	RankingVersion   uint64
 	UserDictVersion  uint64
 }
@@ -35,16 +37,20 @@ type FeedbackEvent struct {
 	UserDictVersion  uint64
 }
 
+func cloneCandidate(item engine.Candidate) engine.Candidate {
+	if len(item.Syllables) > 0 {
+		item.Syllables = append([]string(nil), item.Syllables...)
+	}
+	return item
+}
+
 func cloneCandidates(list []engine.Candidate) []engine.Candidate {
 	if len(list) == 0 {
 		return nil
 	}
 	out := make([]engine.Candidate, len(list))
 	for i, item := range list {
-		out[i] = item
-		if len(item.Syllables) > 0 {
-			out[i].Syllables = append([]string(nil), item.Syllables...)
-		}
+		out[i] = cloneCandidate(item)
 	}
 	return out
 }

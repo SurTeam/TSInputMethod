@@ -7,7 +7,7 @@
 - Perform pinyin composition, conversion, and candidate ranking.
 - Load and query dictionaries prepared by `tools/dictBuilder`.
 - Expose a pure Go API consumed by the session module—no OS IME types.
-- Accept optional EffectiveContext via `ContextDecoder.DecodeWithContext` and forward it on `ranking.Request.Context` so remaining-code ranking after soft-confirm sees updated context.
+- Accept optional EffectiveContext via `ContextDecoder.DecodeWithContext` and forward it on `ranking.Request.Context` so remaining-code ranking after soft-confirm sees updated context, and support incremental batch paging via `PageDecoder.DecodePage` so rare candidates can be fetched on demand without an upper candidate cap.
 - Attach an optional UserDictionary overlay via `PinyinEngine.SetUserDictionary`; the decoder merges user hits with the system dictionary before prune so new words can enter candidates under real Xiaohe input.
 - Honor PrivacyMode by no-oping `EnqueueFeedback` and `RecordSelectedUsage`; expose clear/reset helpers (`ClearPersonalWeights`, `ClearUserDictionary`, `ClearPersonalData`) and `Close` that stop the update queue and persist dirty personal data.
 

@@ -11,17 +11,18 @@ import (
 )
 
 const (
-	defaultPageSize = 9
-	keyDelete       = 51
-	keyEscape       = 53
-	keySpace        = 49
-	keyForwardDel   = 117
-	keyReturn       = 36
-	keypadEnter     = 76
-	keyLeftArrow    = 123
-	keyRightArrow   = 124
-	keyDownArrow    = 125
-	keyUpArrow      = 126
+	defaultPageSize    = 9
+	defaultDecodeBatch = 72
+	keyDelete          = 51
+	keyEscape          = 53
+	keySpace           = 49
+	keyForwardDel      = 117
+	keyReturn          = 36
+	keypadEnter        = 76
+	keyLeftArrow       = 123
+	keyRightArrow      = 124
+	keyDownArrow       = 125
+	keyUpArrow         = 126
 
 	modShift   = uint32(1 << 17)
 	modControl = uint32(1 << 18)
@@ -691,18 +692,22 @@ func (s *Session) pageIfComposingLocked(delta int) *KeyResult {
 }
 
 func (s *Session) pageLocked(delta int) *KeyResult {
-	list := s.snapshotCandidatesLocked()
+	_ = s.snapshotCandidatesLocked()
 	pageSize := int(s.pageSizeLocked())
 	if pageSize <= 0 {
 		pageSize = defaultPageSize
 	}
-	maxPage := 0
-	if len(list) > 0 {
-		maxPage = (len(list) - 1) / pageSize
-	}
 	next := int(s.page) + delta
 	if next < 0 {
 		next = 0
+	}
+	if delta > 0 {
+		s.ensurePageLoadedLocked(next)
+	}
+	list := s.snapshotCandidatesLocked()
+	maxPage := 0
+	if len(list) > 0 {
+		maxPage = (len(list) - 1) / pageSize
 	}
 	if next > maxPage {
 		next = maxPage
@@ -744,8 +749,8 @@ func (s *Session) moveSelectionLocked(delta int) *KeyResult {
 
 func (s *Session) refreshLocked() *KeyResult {
 	s.generation++
-	list := s.decodeCandidatesLocked()
-	s.storeSnapshotLocked(list)
+	list, hasMore, nextOffset := s.decodeInitialLocked()
+	s.storeSnapshotLocked(list, hasMore, nextOffset)
 	return &KeyResult{
 		Composition: s.compositionLocked(),
 		Candidates:  s.candidateListLocked(list),
@@ -770,58 +775,109 @@ func (s *Session) currentCandidatesLocked() []engine.Candidate {
 	return s.snapshotCandidatesLocked()
 }
 
-func (s *Session) decodeCandidatesLocked() []engine.Candidate {
+func (s *Session) decodeInitialLocked() ([]engine.Candidate, bool, int) {
 	if s.literal {
 		text := string(s.preedit)
 		if text == "" {
-			return nil
+			return nil, false, 0
 		}
 		return []engine.Candidate{{
 			Text:         text,
 			ConsumedKeys: len(s.preedit),
-		}}
+		}}, false, 0
 	}
-	return s.decodeLocked()
+	return s.decodePageLocked(0, defaultDecodeBatch)
 }
 
 func (s *Session) snapshotCandidatesLocked() []engine.Candidate {
 	if s.snapshot != nil && s.snapshot.Generation == s.generation && s.snapshot.Preedit == string(s.preedit) {
 		return s.snapshot.Candidates
 	}
-	list := s.decodeCandidatesLocked()
-	s.storeSnapshotLocked(list)
+	list, hasMore, nextOffset := s.decodeInitialLocked()
+	s.storeSnapshotLocked(list, hasMore, nextOffset)
 	return list
 }
 
-func (s *Session) storeSnapshotLocked(list []engine.Candidate) {
+func (s *Session) storeSnapshotLocked(list []engine.Candidate, hasMore bool, nextOffset int) {
 	s.snapshot = &candidateSnapshot{
 		Preedit:          string(s.preedit),
 		EffectiveContext: s.effectiveContextLocked(),
 		Generation:       s.generation,
 		Candidates:       cloneCandidates(list),
+		HasMore:          hasMore,
+		NextOffset:       nextOffset,
 		RankingVersion:   s.rankingVersion,
 		UserDictVersion:  s.userDictVersion,
 	}
 }
 
-func (s *Session) decodeLocked() []engine.Candidate {
+func (s *Session) ensurePageLoadedLocked(targetPage int) {
+	if s.snapshot == nil || !s.snapshot.HasMore || s.literal {
+		return
+	}
+	pageSize := int(s.pageSizeLocked())
+	if pageSize <= 0 {
+		pageSize = defaultPageSize
+	}
+	needed := (targetPage + 2) * pageSize
+	if len(s.snapshot.Candidates) >= needed {
+		return
+	}
+	seen := make(map[string]struct{}, len(s.snapshot.Candidates)+defaultDecodeBatch)
+	for _, cand := range s.snapshot.Candidates {
+		seen[cand.Text] = struct{}{}
+	}
+	for s.snapshot.HasMore && len(s.snapshot.Candidates) < needed {
+		more, hasMore, nextOffset := s.decodePageLocked(s.snapshot.NextOffset, defaultDecodeBatch)
+		s.snapshot.HasMore = hasMore
+		if len(more) == 0 || nextOffset <= s.snapshot.NextOffset {
+			s.snapshot.HasMore = false
+			break
+		}
+		s.snapshot.NextOffset = nextOffset
+		added := 0
+		for _, cand := range more {
+			if _, ok := seen[cand.Text]; ok {
+				continue
+			}
+			seen[cand.Text] = struct{}{}
+			s.snapshot.Candidates = append(s.snapshot.Candidates, cloneCandidate(cand))
+			added++
+		}
+		if added == 0 && !hasMore {
+			break
+		}
+	}
+}
+
+func (s *Session) decodePageLocked(offset, limit int) ([]engine.Candidate, bool, int) {
 	pinyin := string(s.preedit)
 	if pinyin == "" {
-		return nil
+		return nil, false, 0
 	}
 	ctx := s.effectiveContextLocked()
+	if pager, ok := s.engine.(engine.PageDecoder); ok {
+		decoded, hasMore, err := pager.DecodePage(pinyin, ctx, offset, limit)
+		if err != nil {
+			return nil, false, offset
+		}
+		return decoded, hasMore, offset + limit
+	}
+	if offset > 0 {
+		return nil, false, offset
+	}
 	if withCtx, ok := s.engine.(engine.ContextDecoder); ok {
 		decoded, err := withCtx.DecodeWithContext(pinyin, ctx)
 		if err != nil {
-			return nil
+			return nil, false, 0
 		}
-		return decoded
+		return decoded, false, len(decoded)
 	}
 	decoded, err := s.engine.Decode(pinyin)
 	if err != nil {
-		return nil
+		return nil, false, 0
 	}
-	return decoded
+	return decoded, false, len(decoded)
 }
 
 func (s *Session) compositionLocked() *imev1.CompositionState {
@@ -1011,8 +1067,8 @@ func (s *Session) commitCandidateLocked(cand engine.Candidate) *KeyResult {
 	s.literal = false
 	s.generation++
 	if remainder != "" {
-		list := s.decodeCandidatesLocked()
-		s.storeSnapshotLocked(list)
+		list, hasMore, nextOffset := s.decodeInitialLocked()
+		s.storeSnapshotLocked(list, hasMore, nextOffset)
 		return &KeyResult{
 			Composition: s.compositionLocked(),
 			Candidates:  s.candidateListLocked(list),

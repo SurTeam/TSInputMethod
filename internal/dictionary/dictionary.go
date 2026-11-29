@@ -313,6 +313,17 @@ func (d *Dictionary) Lookup(syllables []string) []Entry {
 }
 
 func (d *Dictionary) LookupPrefix(syllables []string, incomplete string) []Entry {
+	return d.lookupPrefixWithBounds(syllables, incomplete, prefixPerLen, maxCandDef)
+}
+
+func (d *Dictionary) LookupPrefixLimit(syllables []string, incomplete string, limit int) []Entry {
+	if limit <= 0 {
+		return d.LookupPrefix(syllables, incomplete)
+	}
+	return d.lookupPrefixWithBounds(syllables, incomplete, limit, limit)
+}
+
+func (d *Dictionary) lookupPrefixWithBounds(syllables []string, incomplete string, perLen, total int) []Entry {
 	if d == nil {
 		return nil
 	}
@@ -327,12 +338,12 @@ func (d *Dictionary) LookupPrefix(syllables []string, incomplete string) []Entry
 		return nil
 	}
 	if d.entries != nil {
-		return d.lookupPrefixEager(prefix, incomplete)
+		return d.lookupPrefixEager(prefix, incomplete, perLen, total)
 	}
-	return d.lookupPrefixCompact(prefix, incomplete)
+	return d.lookupPrefixCompact(prefix, incomplete, perLen, total)
 }
 
-func (d *Dictionary) lookupPrefixEager(prefix, incomplete string) []Entry {
+func (d *Dictionary) lookupPrefixEager(prefix, incomplete string, perLen, total int) []Entry {
 	buckets := make([][]Entry, prefixMaxLens+1)
 	i := sort.SearchStrings(d.sortedKeys, prefix)
 	for ; i < len(d.sortedKeys); i++ {
@@ -346,19 +357,19 @@ func (d *Dictionary) lookupPrefixEager(prefix, incomplete string) []Entry {
 		if key != prefix && !strings.HasPrefix(key, prefix+"'") && !(incomplete != "" && strings.HasPrefix(key, prefix)) {
 			continue
 		}
+		n := strings.Count(key, "'") + 1
+		if n == 0 || n > prefixMaxLens {
+			continue
+		}
 		for _, idx := range d.byKey[key] {
 			entry := d.entries[idx]
-			n := len(entry.Syllables)
-			if n == 0 || n > prefixMaxLens {
-				continue
-			}
-			buckets[n] = insertPrefixEntry(buckets[n], entry, prefixPerLen)
+			buckets[n] = insertPrefixEntry(buckets[n], entry, perLen)
 		}
 	}
-	return flattenPrefixBuckets(buckets)
+	return flattenPrefixBuckets(buckets, total)
 }
 
-func (d *Dictionary) lookupPrefixCompact(prefix, incomplete string) []Entry {
+func (d *Dictionary) lookupPrefixCompact(prefix, incomplete string, perLen, total int) []Entry {
 	buckets := make([][]Entry, prefixMaxLens+1)
 	nKeys := len(d.keyOff)
 	i := sort.Search(nKeys, func(i int) bool {
@@ -375,26 +386,26 @@ func (d *Dictionary) lookupPrefixCompact(prefix, incomplete string) []Entry {
 		if key != prefix && !strings.HasPrefix(key, prefix+"'") && !(incomplete != "" && strings.HasPrefix(key, prefix)) {
 			continue
 		}
+		n := strings.Count(key, "'") + 1
+		if n == 0 || n > prefixMaxLens {
+			continue
+		}
 		start := d.postStart[i]
 		end := d.postStart[i+1]
 		for _, idx := range d.postings[start:end] {
 			entry := d.entryAt(idx)
-			n := len(entry.Syllables)
-			if n == 0 || n > prefixMaxLens {
-				continue
-			}
-			buckets[n] = insertPrefixEntry(buckets[n], entry, prefixPerLen)
+			buckets[n] = insertPrefixEntry(buckets[n], entry, perLen)
 		}
 	}
-	return flattenPrefixBuckets(buckets)
+	return flattenPrefixBuckets(buckets, total)
 }
 
-func flattenPrefixBuckets(buckets [][]Entry) []Entry {
-	out := make([]Entry, 0, maxCandDef)
-	for n := 1; n <= prefixMaxLens && len(out) < maxCandDef; n++ {
+func flattenPrefixBuckets(buckets [][]Entry, total int) []Entry {
+	out := make([]Entry, 0, total)
+	for n := 1; n <= prefixMaxLens && len(out) < total; n++ {
 		for _, entry := range buckets[n] {
 			out = append(out, entry)
-			if len(out) >= maxCandDef {
+			if len(out) >= total {
 				break
 			}
 		}
@@ -430,6 +441,11 @@ func insertPrefixEntry(bucket []Entry, entry Entry, limit int) []Entry {
 }
 
 func betterPrefixEntry(a, b Entry) bool {
+	ri := len([]rune(a.Text))
+	rj := len([]rune(b.Text))
+	if ri != rj {
+		return ri < rj
+	}
 	if a.Weight != b.Weight {
 		return a.Weight > b.Weight
 	}
