@@ -139,7 +139,7 @@ cat > "$INSTALLER_STAGE/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>0.1.1</string>
+  <string>0.2.0</string>
   <key>LSUIElement</key>
   <false/>
 </dict>
