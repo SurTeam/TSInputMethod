@@ -28,6 +28,7 @@ app: common
 		-import-objc-header Sources/TSInputMethod/TSInputMethod-Bridging-Header.h \
 		-I $(COMMON)/native \
 		-Xlinker -lc++ \
+		-Xlinker -headerpad_max_install_names \
 		-L $(BUILD_COMMON) -ltsime_ipc \
 $(PROTO_LIBS) \
 			-framework Cocoa -framework InputMethodKit -framework UserNotifications \
