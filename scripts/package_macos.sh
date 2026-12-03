@@ -37,6 +37,11 @@ sign_path() {
 sign_app_bundle() {
   local app="$1"
   local entitlements="$ROOT/platforms/macos/TSInputMethod.entitlements"
+  local dylib
+  for dylib in "$app"/Contents/Frameworks/*.dylib; do
+    [[ -f "$dylib" ]] || continue
+    sign_path "$dylib"
+  done
   if [[ -x "$app/Contents/MacOS/tsimed" ]]; then
     sign_path "$app/Contents/MacOS/tsimed"
   fi
@@ -51,9 +56,9 @@ sign_app_bundle() {
     sign_path "$app/Contents/MacOS/install"
   fi
   if [[ -f "$entitlements" && -x "$app/Contents/MacOS/TSInputMethod" ]]; then
-    codesign --force --deep --options runtime --timestamp=none --entitlements "$entitlements" --sign "$SIGN_IDENTITY" "$app"
+    codesign --force --options runtime --timestamp=none --entitlements "$entitlements" --sign "$SIGN_IDENTITY" "$app"
   else
-    codesign --force --deep --options runtime --timestamp=none --sign "$SIGN_IDENTITY" "$app"
+    codesign --force --options runtime --timestamp=none --sign "$SIGN_IDENTITY" "$app"
   fi
 }
 
@@ -114,10 +119,12 @@ cat > "$APP_STAGE/Contents/Resources/LaunchAgents/com.surteam.tsimed.plist" <<'E
 </plist>
 EOF
 
+echo "==> bundle macOS runtime dylibs"
+python3 "$ROOT/scripts/bundle_macos_dylibs.py" "$APP_STAGE"
+
 echo "==> create Install TSInputMethod.app"
 rm -rf "$INSTALLER_STAGE"
 mkdir -p "$INSTALLER_STAGE/Contents/MacOS" "$INSTALLER_STAGE/Contents/Resources"
-cp -R "$APP_STAGE" "$INSTALLER_STAGE/Contents/Resources/TSInputMethod.app"
 
 cp "$APP_STAGE/Contents/Resources/AppIcon.icns" "$INSTALLER_STAGE/Contents/Resources/AppIcon.icns"
 
@@ -290,9 +297,10 @@ hdiutil create \
 codesign --force --sign "$SIGN_IDENTITY" "$DMG_PATH" || true
 
 echo "==> verify signatures"
-codesign --verify --verbose=2 "$APP_STAGE"
+codesign --verify --deep --strict --verbose=2 "$APP_STAGE"
 codesign --verify --verbose=2 "$APP_STAGE/Contents/MacOS/tsimed"
-codesign --verify --verbose=2 "$INSTALLER_STAGE"
+codesign --verify --deep --strict --verbose=2 "$INSTALLER_STAGE/Contents/Resources/TSInputMethod.app"
+codesign --verify --deep --strict --verbose=2 "$INSTALLER_STAGE"
 codesign --display --verbose=2 "$APP_STAGE" 2>&1 | sed -n '1,20p'
 codesign --display --verbose=2 "$APP_STAGE/Contents/MacOS/tsimed" 2>&1 | sed -n '1,20p'
 

@@ -37,6 +37,14 @@ bash scripts/package_macos.sh
 # → dist/macos/TSInputMethod-macos.zip   (secondary fallback)
 ```
 
+Building the trial package requires Python 3, the Xcode command-line tools,
+and the Homebrew build dependencies. `scripts/bundle_macos_dylibs.py` copies
+the adapter's non-system dylibs, including transitive Protobuf and Abseil
+dependencies, into `Contents/Frameworks`, rewrites their Mach-O load paths
+to resolve within the installed app, and checks for remaining external
+references before signing. Homebrew keg license and notice files are copied
+into `Contents/Resources/ThirdPartyLicenses`. Trial users do not need Homebrew.
+
 Open the DMG and double-click **Install TSInputMethod**.
 
 That installer:
@@ -55,7 +63,7 @@ Developer-only local build helpers under `platforms/macos/scripts/` remain avail
 
 `scripts/package_macos.sh` resolves a SurTeam codesign identity from the keychain (default match `SurTeam*`, observed `SurTeamCode`) and signs:
 
-- `TSInputMethod.app` and embedded `tsimed` (with `platforms/macos/TSInputMethod.entitlements` disabling library validation so Homebrew protobuf can load under hardened runtime)
+- bundled runtime dylibs, embedded `tsimed`, and `TSInputMethod.app` (inner code before the outer bundle; the IMKit executable and app retain `platforms/macos/TSInputMethod.entitlements`)
 - `Install TSInputMethod.app`
 - the DMG
 
@@ -78,6 +86,12 @@ Override with `TSIME_SIGN_IDENTITY` if needed.
 - Menu/palette icon is a black rounded-rectangle PDF silhouette with hollow/cut-out `TS` letterforms (even-odd path) at **21.75×15.75 pt** (same MediaBox as Fcitx5’s macOS menu icon; landscape, not the 128 pt app mark), so menu-bar template rendering shows the letters instead of a blank pill. Source SVG: `platforms/macos/Resources/menu_icon.svg`. App/installer bundles share `AppIcon.icns`.
 
 ## Verification
+
+Run `python3 tests/compatibility/test_bundle_macos_dylibs.py -v` to check
+transitive dependency relocation and packaging failures. On macOS this also
+compiles a Mach-O fixture and launches it after removing its original dylibs.
+For release validation, run `bash scripts/package_macos.sh` on a Mac and test
+installing and typing on a clean Mac of the same architecture without Homebrew.
 
 | Area | implemented | compiled | auto-tested | real-env |
 | --- | --- | --- | --- | --- |
