@@ -59,3 +59,19 @@ Record machine, OS, commit SHA, and full command output before promoting any num
 - Package benches live next to modules (`*_bench_test.go`) plus `tests/performance`.
 - Dictionary residency: temporary `LoadFile` + `runtime.MemStats` probe against full `rime-ice.tsdict` (package test cwd may resolve the installed app Resources copy).
 - Re-evaluate FlatBuffers / Cap’n Proto only with comparative benches (see ADR 0001).
+
+## macOS adapter memory
+
+On macOS 27.2.1 (26B131), `vmmap -summary` on the installed 0.1.1 adapter after 3 days 14 hours showed a 721.5 MiB physical footprint and a 962.5 MiB peak. `heap` counted 5,408 `TSInputController` instances, 5,408 candidate views, and 5,408 `NSPanel` instances. The separate `tsimed` process measured 166.3 MiB. The adapter created a window per controller and kept it until controller destruction. Deactivation hid the window and kept any open IPC session and connection.
+
+An isolated AppKit probe compared the pre-fix tree (`bbea3d5`) with the fix on the same host. It retained 300 controllers and ran two activate → type `n` → deactivate cycles per controller, using the native IPC client and a locally built daemon with the stub engine on a private socket. The probe substituted the IMKit base class because IMKit requires a host-provided client proxy. Samples were taken after deactivation.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Physical footprint at 1 / 100 / 200 / 300 controllers (MiB) | 11.27 / 17.94 / 65.91 / 112.45 | 11.49 / 13.63 / 14.33 / 14.58 |
+| Candidate windows at 300 controllers | 300 | 1 |
+| Client session IDs and native client handles at 300 controllers | 300 each | 0 each |
+| Daemon Unix descriptors at 300 controllers (including listener) | 301 | 1 |
+| Reactivations where typing succeeded with a fresh session | 0 / 300 | 300 / 300 |
+
+The macOS app compiled with `make -C platforms/macos app`. The probe measures adapter-owned resource growth under controlled retention. Installed IMKit typing and multi-day footprint with the fix remain unverified.

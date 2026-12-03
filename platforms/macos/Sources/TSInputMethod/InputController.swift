@@ -4,7 +4,6 @@ import InputMethodKit
 @objc(TSInputController)
 class TSInputController: IMKInputController {
   private let daemon = DaemonClient()
-  private let candidatePanel = CandidatePanel()
   private let modeToggleHotkeys = ModeToggleHotkeys()
   private var markedText: String = ""
   private var candidates: [String] = []
@@ -23,12 +22,6 @@ class TSInputController: IMKInputController {
 
   override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
     super.init(server: server, delegate: delegate, client: inputClient)
-    candidatePanel.onPage = { [weak self] delta in
-      self?.pageCandidates(delta: delta)
-    }
-    candidatePanel.onSelect = { [weak self] index in
-      self?.selectDisplayedCandidate(index: index)
-    }
     applySettings(ConfigStore.load())
     settingsObserver = NotificationCenter.default.addObserver(
       forName: ConfigStore.didChangeNotification,
@@ -43,7 +36,7 @@ class TSInputController: IMKInputController {
     if let settingsObserver {
       NotificationCenter.default.removeObserver(settingsObserver)
     }
-    candidatePanel.destroy()
+    CandidatePanel.shared?.hide(for: self)
   }
 
   override func recognizedEvents(_ sender: Any!) -> Int {
@@ -91,8 +84,8 @@ class TSInputController: IMKInputController {
   }
 
   override func deactivateServer(_ sender: Any!) {
-    finishCompositionOnDeactivate(client: sender ?? client())
-    daemon.invalidateLearningContext()
+    commitCompositionLocally(client: sender ?? client())
+    daemon.teardown()
     super.deactivateServer(sender)
   }
 
@@ -136,7 +129,6 @@ class TSInputController: IMKInputController {
 
   @objc private func restartInputMethod() {
     commitCompositionLocally(client: client())
-    candidatePanel.hide()
     daemon.teardown()
     AppNotifier.resetLifecycleNotifications()
     AppNotifier.notifyInitializing()
@@ -168,9 +160,8 @@ class TSInputController: IMKInputController {
 
   private func applySettings(_ settings: TSIMESettings) {
     modeToggleHotkeys.setBindings(settings.modeBindings())
-    candidatePanel.applyAppearance(settings)
-    if !candidates.isEmpty {
-      updateCandidatePanel(client: client())
+    if CandidatePanel.shared?.isShowing(for: self) == true {
+      updateCandidatePanel(client: client(), settings: settings)
     }
   }
 
@@ -213,17 +204,15 @@ class TSInputController: IMKInputController {
     candidates = outcome.candidates
     comments = outcome.comments
     selectedIndex = Int(outcome.selectedIndex)
-    updateCandidatePanel(client: client)
+    updateCandidatePanel(client: client, settings: ConfigStore.load())
   }
 
-  private func updateCandidatePanel(client: Any?) {
-    let texts = candidates.map(Self.bareCandidateText)
-    if texts.isEmpty {
-      candidatePanel.hide()
+  private func updateCandidatePanel(client: Any?, settings: TSIMESettings) {
+    if candidates.isEmpty {
+      CandidatePanel.shared?.hide(for: self)
       return
     }
-    let columns = ConfigStore.load().clampedColumns
-    let visible = Array(texts.prefix(columns))
+    let visible = Array(candidates.prefix(settings.clampedColumns))
     var index = selectedIndex
     if index < 0 {
       index = 0
@@ -232,11 +221,12 @@ class TSInputController: IMKInputController {
       index = max(visible.count - 1, 0)
     }
     selectedIndex = index
-    candidatePanel.update(
-      candidates: visible, selectedIndex: index, anchor: caretRect(client: client))
+    CandidatePanel.show(
+      for: self, candidates: visible, selectedIndex: index, anchor: caretRect(client: client),
+      settings: settings)
   }
 
-  private func pageCandidates(delta: Int) {
+  func pageCandidates(delta: Int) {
     let keyCode = delta < 0 ? keyUpArrow : keyDownArrow
     guard
       let outcome = daemon.handleKey(keyCode: keyCode, modifiers: 0, characters: "", keyDown: true)
@@ -246,7 +236,7 @@ class TSInputController: IMKInputController {
     apply(outcome: outcome, client: client())
   }
 
-  private func selectDisplayedCandidate(index: Int) {
+  func selectDisplayedCandidate(index: Int) {
     guard index >= 0, index < candidates.count,
       let outcome = daemon.selectCandidate(index: UInt32(index))
     else {
@@ -322,18 +312,6 @@ class TSInputController: IMKInputController {
     candidates = []
     comments = []
     selectedIndex = 0
-    candidatePanel.hide()
-  }
-
-  private static func bareCandidateText(_ text: String) -> String {
-    guard text.utf8.count >= 2 else {
-      return text
-    }
-    let first = text.utf8[text.utf8.startIndex]
-    let second = text.utf8[text.utf8.index(after: text.utf8.startIndex)]
-    if first >= 0x31, first <= 0x39, second == 0x2e {
-      return String(text.dropFirst(2))
-    }
-    return text
+    CandidatePanel.shared?.hide(for: self)
   }
 }

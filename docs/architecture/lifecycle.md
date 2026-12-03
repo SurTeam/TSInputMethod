@@ -30,7 +30,7 @@ macOS specifics:
 - Soft ensure (`bootstrap`/`enable` when unloaded, then `kickstart` without `-k`) plus hello-only reachability probing run from IMKit `DaemonWatchdog` as a continuous safety net and notification path (not keystroke-gated).
 - After repeated soft failures the watchdog escalates to force restart; Chinese-mode IPC connect/handle failures also request recovery.
 - Force restart (`kickstart -k`) is also used for menu **Restart** recovery, which shows initializing immediately and ready once IPC returns before terminating IMKit.
-- Deactivate / switch-away tears down only the adapter client/session; it does not stop the LaunchAgent-managed daemon.
+- `deactivateServer` commits local preedit, hides the candidate panel if owned by that controller, and closes its daemon session and IPC connection. The next Chinese key opens a fresh session on demand. The LaunchAgent keeps the daemon running across switches.
 
 ## Session
 

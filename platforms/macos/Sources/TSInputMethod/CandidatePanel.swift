@@ -1,13 +1,12 @@
 import Cocoa
 
 final class CandidatePanel {
-  var onPage: ((Int) -> Void)?
-  var onSelect: ((Int) -> Void)?
+  private(set) static var shared: CandidatePanel?
 
-  private var panel: NSPanel?
+  private weak var owner: TSInputController?
+  private var ownerID: ObjectIdentifier?
+  private let panel: NSPanel
   private let content: CandidatePanelView
-  private var destroyed = false
-  private var pageSize = 9
   private let minColumnWidth: CGFloat = 28
   private let horizontalPadding: CGFloat = 6
   private let verticalPadding: CGFloat = 4
@@ -19,7 +18,7 @@ final class CandidatePanel {
   private var bodyFontName: String = NSFont.systemFont(ofSize: 16).fontName
   private var highlightColor: NSColor = .controlAccentColor
 
-  init() {
+  private init() {
     content = CandidatePanelView(frame: .zero)
     let created = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 40),
@@ -38,16 +37,26 @@ final class CandidatePanel {
     created.contentView = content
     panel = created
     content.onPage = { [weak self] delta in
-      self?.onPage?(delta)
+      self?.owner?.pageCandidates(delta: delta)
     }
     content.onSelect = { [weak self] index in
-      self?.onSelect?(index)
+      self?.owner?.selectDisplayedCandidate(index: index)
     }
-    applyAppearance(ConfigStore.load())
   }
 
-  func applyAppearance(_ settings: TSIMESettings) {
-    pageSize = settings.clampedColumns
+  static func show(
+    for owner: TSInputController, candidates: [String], selectedIndex: Int, anchor: NSRect,
+    settings: TSIMESettings
+  ) {
+    let panel = shared ?? CandidatePanel()
+    shared = panel
+    panel.owner = owner
+    panel.ownerID = ObjectIdentifier(owner)
+    panel.applyAppearance(settings)
+    panel.update(candidates: candidates, selectedIndex: selectedIndex, anchor: anchor)
+  }
+
+  private func applyAppearance(_ settings: TSIMESettings) {
     bodyPointSize = CGFloat(max(10, min(36, settings.candidateFontSize)))
     bodyFontName = settings.candidateFontName
     highlightColor = settings.highlightColor
@@ -55,25 +64,16 @@ final class CandidatePanel {
     content.bodyFontName = bodyFontName
   }
 
-  func destroy() {
-    guard !destroyed else {
-      return
-    }
-    destroyed = true
-    content.onPage = nil
-    content.onSelect = nil
-    onPage = nil
-    onSelect = nil
-    panel?.orderOut(nil)
-    panel?.contentView = nil
-    panel?.close()
-    panel = nil
+  func isShowing(for owner: TSInputController) -> Bool {
+    self.owner === owner
   }
 
-  func hide() {
-    guard let panel else {
+  func hide(for owner: TSInputController) {
+    guard ownerID == ObjectIdentifier(owner) else {
       return
     }
+    self.owner = nil
+    ownerID = nil
     panel.orderOut(nil)
     content.update(
       candidates: [],
@@ -88,16 +88,8 @@ final class CandidatePanel {
     )
   }
 
-  func update(candidates: [String], selectedIndex: Int, anchor: NSRect) {
-    guard !destroyed, let panel else {
-      return
-    }
-    let texts = candidates.map(Self.bareText)
-    if texts.isEmpty {
-      hide()
-      return
-    }
-    let visible = Array(texts.prefix(pageSize))
+  private func update(candidates: [String], selectedIndex: Int, anchor: NSRect) {
+    let visible = candidates.map(Self.bareText)
     let columnWidths = visible.map(measureColumnWidth)
     let columnsWidth = columnWidths.reduce(CGFloat(0), +)
     let spacingWidth = CGFloat(max(visible.count - 1, 0)) * columnSpacing
@@ -122,9 +114,6 @@ final class CandidatePanel {
 
   private func position(anchor: NSRect, size: NSSize) {
     var screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-    guard let panel else {
-      return
-    }
     for candidate in NSScreen.screens {
       if candidate.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) {
         screen = candidate.visibleFrame

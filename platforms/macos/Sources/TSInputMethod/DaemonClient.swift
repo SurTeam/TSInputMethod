@@ -87,13 +87,6 @@ final class DaemonClient {
     _ = tsime_client_set_mode(client, sessionId, mode)
   }
 
-  func invalidateLearningContext() {
-    guard let client, !sessionId.isEmpty else {
-      return
-    }
-    _ = tsime_client_invalidate_learning_context(client, sessionId)
-  }
-
   func handleKey(keyCode: UInt32, modifiers: UInt32, characters: String, keyDown: Bool)
     -> KeyOutcome?
   {

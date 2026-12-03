@@ -17,6 +17,8 @@ Own the macOS candidate UI in the adapter:
 - Size each column from its own label+text metrics and shrink the panel to the visible candidate count; mouse wheel pages via session Up/Down.
 - Keep composition/preedit in the client through `setMarkedText` attributes owned by `TSInputController`, not through `IMKCandidates`.
 
+Create the panel on the first candidate display and reuse it across controllers. Keep a weak reference to the controller displaying candidates for click and wheel callbacks. Only that controller can hide its display, so a delayed teardown cannot hide a newer controller’s candidates. This bounds window and rendering resources even when IMKit retains inactive controllers.
+
 Session still owns paging, `selected_index`, digit select, and soft-confirm semantics over IPC.
 
 ## Consequences
