@@ -59,9 +59,19 @@ If System Settings → Keyboard → Input Sources → 简体中文 does not list
 
 Developer-only local build helpers under `platforms/macos/scripts/` remain available; they are not the primary trial path.
 
+## Direct local upgrade
+
+To rebuild and upgrade `/Library/Input Methods/TSInputMethod.app` directly on a development Mac without creating a DMG or zip:
+
+```bash
+bash scripts/upgrade_macos.sh
+```
+
+`scripts/upgrade_macos.sh` builds `TSInputMethod.app` + `tsimed`, embeds the rime-ice dictionary and LaunchAgent template, bundles runtime dylibs via `scripts/bundle_macos_dylibs.py`, signs all dylibs/binaries/app with the keychain `SurTeam*` identity, installs into `/Library/Input Methods/TSInputMethod.app` (via `sudo`), refreshes TIS registration, reloads `com.surteam.tsimed`, and restarts `TSInputMethod`.
+
 ## Signing
 
-`scripts/package_macos.sh` resolves a SurTeam codesign identity from the keychain (default match `SurTeam*`, observed `SurTeamCode`) and signs:
+`scripts/package_macos.sh` and `scripts/upgrade_macos.sh` resolve a SurTeam codesign identity from the keychain (default match `SurTeam*`, observed `SurTeamCode`) and sign:
 
 - bundled runtime dylibs, embedded `tsimed`, and `TSInputMethod.app` (inner code before the outer bundle; the IMKit executable and app retain `platforms/macos/TSInputMethod.entitlements`)
 - `Install TSInputMethod.app`
