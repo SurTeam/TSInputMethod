@@ -19,6 +19,7 @@ class TSInputController: IMKInputController {
   private let modControl: UInt32 = 1 << 18
   private let modOption: UInt32 = 1 << 19
   private let modCommand: UInt32 = 1 << 20
+  private let emptyReplacementRange = NSRange(location: NSNotFound, length: 0)
 
   override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
     super.init(server: server, delegate: delegate, client: inputClient)
@@ -177,10 +178,12 @@ class TSInputController: IMKInputController {
   }
 
   private func commitCompositionLocally(client: Any?) {
+    let targetClient: Any? = client ?? self.client()
     if !markedText.isEmpty {
-      insert(text: markedText, client: client)
+      insert(text: markedText, client: targetClient)
+      markedText = ""
     }
-    clearMarked(client: client)
+    clearMarked(client: targetClient)
   }
 
   private func finishCompositionOnDeactivate(client: Any?) {
@@ -192,19 +195,32 @@ class TSInputController: IMKInputController {
   }
 
   private func apply(outcome: KeyOutcome, client: Any?) {
-    if !outcome.commitText.isEmpty {
-      insert(text: outcome.commitText, client: client)
+    let targetClient: Any? = client ?? self.client()
+    let hadMarkedText = !markedText.isEmpty
+    let didInsert = !outcome.commitText.isEmpty
+    if didInsert {
+      insert(text: outcome.commitText, client: targetClient)
       markedText = ""
       candidates = []
       comments = []
       selectedIndex = 0
     }
-    markedText = outcome.preedit
-    setMarked(text: outcome.preedit, client: client)
+    let nextPreedit = outcome.preedit
+    if !nextPreedit.isEmpty {
+      if nextPreedit != markedText || didInsert {
+        setMarked(text: nextPreedit, client: targetClient)
+      }
+      markedText = nextPreedit
+    } else if !didInsert && hadMarkedText {
+      setMarked(text: "", client: targetClient)
+      markedText = ""
+    } else {
+      markedText = ""
+    }
     candidates = outcome.candidates
     comments = outcome.comments
     selectedIndex = Int(outcome.selectedIndex)
-    updateCandidatePanel(client: client, settings: ConfigStore.load())
+    updateCandidatePanel(client: targetClient, settings: ConfigStore.load())
   }
 
   private func updateCandidatePanel(client: Any?, settings: TSIMESettings) {
@@ -278,7 +294,7 @@ class TSInputController: IMKInputController {
     guard let client = client as? IMKTextInput else {
       return
     }
-    client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+    client.insertText(text, replacementRange: emptyReplacementRange)
   }
 
   private func setMarked(text: String, client: Any?) {
@@ -289,7 +305,7 @@ class TSInputController: IMKInputController {
       client.setMarkedText(
         "",
         selectionRange: NSRange(location: 0, length: 0),
-        replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        replacementRange: emptyReplacementRange)
       return
     }
     let range = NSRange(location: 0, length: text.utf16.count)
@@ -303,12 +319,14 @@ class TSInputController: IMKInputController {
     client.setMarkedText(
       attributed,
       selectionRange: NSRange(location: text.utf16.count, length: 0),
-      replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+      replacementRange: emptyReplacementRange)
   }
 
   private func clearMarked(client: Any?) {
-    setMarked(text: "", client: client)
-    markedText = ""
+    if !markedText.isEmpty {
+      setMarked(text: "", client: client)
+      markedText = ""
+    }
     candidates = []
     comments = []
     selectedIndex = 0
