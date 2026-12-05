@@ -16,7 +16,7 @@ class BundleTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="tsime package ")
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.app = self.root / "TSInputMethod.app"
         self.adapter = self.app / "Contents/MacOS/TSInputMethod"
         self.daemon = self.adapter.with_name("tsimed")
@@ -94,6 +94,27 @@ class BundleTests(unittest.TestCase):
         self.assertTrue((self.frameworks / self.bar.name).is_file())
         self.assertEqual((self.app / "Contents/Resources/ThirdPartyLicenses/"
                                       "example/1.0/LICENSE").read_text(), "test license")
+
+    def test_resolves_bare_loader_path_rpath(self):
+        for file in (self.foo, self.bar):
+            file.touch()
+        binaries = {
+            self.adapter: [("LC_LOAD_DYLIB", str(self.foo))],
+            self.daemon: [("LC_LOAD_DYLIB", "/usr/lib/libSystem.B.dylib")],
+            self.foo: [("LC_ID_DYLIB", str(self.foo)),
+                       ("LC_LOAD_DYLIB", "@rpath/libbar.dylib"),
+                       ("LC_RPATH", "@loader_path")],
+            self.bar: [("LC_ID_DYLIB", str(self.bar)),
+                       ("LC_LOAD_DYLIB", "/usr/lib/libSystem.B.dylib")],
+        }
+        self.fake_tools(binaries)
+        MODULE.bundle(self.app)
+        self.assertTrue((self.frameworks / self.foo.name).is_file())
+        self.assertTrue((self.frameworks / self.bar.name).is_file())
+        self.assertEqual(binaries[self.frameworks / self.foo.name], [
+            ("LC_ID_DYLIB", "@rpath/libfoo.dylib"),
+            ("LC_LOAD_DYLIB", "@rpath/libbar.dylib"),
+        ])
 
     def test_unresolved_dylib_stops_packaging(self):
         self.fake_tools({self.adapter: [("LC_LOAD_DYLIB", str(self.foo))]})

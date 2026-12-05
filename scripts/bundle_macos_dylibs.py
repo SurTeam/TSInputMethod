@@ -36,10 +36,12 @@ def is_system(path):
 
 
 def expand(path, loader, executable):
-    for prefix, directory in (("@loader_path/", loader.parent),
-                              ("@executable_path/", executable.parent)):
-        if path.startswith(prefix):
-            return directory / path[len(prefix):]
+    for token, directory in (("@loader_path", loader.parent),
+                             ("@executable_path", executable.parent)):
+        if path == token:
+            return directory
+        if path.startswith(token + "/"):
+            return directory / path[len(token) + 1:]
     return Path(path)
 
 
