@@ -6,3 +6,5 @@ platforms/common/build/
 .DS_Store
 *.o
 *.a
+__pycache__
+*.pyc
