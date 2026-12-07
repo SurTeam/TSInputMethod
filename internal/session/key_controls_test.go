@@ -278,3 +278,36 @@ func TestEnglishModePassthrough(t *testing.T) {
 		t.Fatalf("english passthrough = %#v", res)
 	}
 }
+
+func TestQuotePairSurvivesPasteAndSessionReopen(t *testing.T) {
+	m := NewManager(testEngine())
+	s1 := m.Open(imev1.InputMode_INPUT_MODE_CHINESE)
+
+	openDouble := s1.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "\""})
+	if openDouble.Commit == nil || openDouble.Commit.Text != "“" {
+		t.Fatalf("opening double quote = %#v", openDouble)
+	}
+	paste := s1.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "v", Modifiers: modCommand})
+	if paste.Consumed {
+		t.Fatalf("cmd+v should passthrough, got %#v", paste)
+	}
+	m.Close(s1.ID())
+
+	s2 := m.Open(imev1.InputMode_INPUT_MODE_CHINESE)
+	closeDouble := s2.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "\""})
+	if closeDouble.Commit == nil || closeDouble.Commit.Text != "”" {
+		t.Fatalf("closing double quote after session reopen = %#v", closeDouble)
+	}
+
+	openSingle := s2.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "'"})
+	if openSingle.Commit == nil || openSingle.Commit.Text != "‘" {
+		t.Fatalf("opening single quote = %#v", openSingle)
+	}
+	m.Close(s2.ID())
+
+	s3 := m.Open(imev1.InputMode_INPUT_MODE_CHINESE)
+	closeSingle := s3.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "'"})
+	if closeSingle.Commit == nil || closeSingle.Commit.Text != "’" {
+		t.Fatalf("closing single quote after session reopen = %#v", closeSingle)
+	}
+}

@@ -50,7 +50,16 @@ func AnalyzeInput(scheme Scheme, input string) NormalizedInput {
 	switch scheme {
 	case SchemeXiaohe:
 		paths, rem, ok := ExpandXiaohePaths(input)
-		if !ok && (len(paths) == 0 || (len(paths) == 1 && len(paths[0]) == 0)) {
+		out.FixedSplit = true
+		if !ok {
+			if len(paths) > 0 && len(paths[0]) > 0 {
+				out.SyllableAlts = paths
+				out.Syllables = append([]string(nil), paths[0]...)
+				out.Joined = strings.Join(out.Syllables, "")
+			} else {
+				out.Joined = ""
+			}
+			out.Remainder = ""
 			return out
 		}
 		out.SyllableAlts = paths
@@ -58,7 +67,6 @@ func AnalyzeInput(scheme Scheme, input string) NormalizedInput {
 			out.Syllables = append([]string(nil), paths[0]...)
 		}
 		out.Remainder = rem
-		out.FixedSplit = true
 		out.Joined = strings.Join(out.Syllables, "")
 		if rem != "" {
 			out.Joined += rem

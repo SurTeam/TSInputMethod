@@ -17,6 +17,7 @@ type Manager struct {
 	phraseObserver PhraseObserver
 	feedbackSink   FeedbackSink
 	userDictVer    uint64
+	quoteState     *quotePairState
 }
 
 func NewManager(eng engine.Engine) *Manager {
@@ -24,8 +25,9 @@ func NewManager(eng engine.Engine) *Manager {
 		eng = engine.NewStubEngine()
 	}
 	return &Manager{
-		sessions: make(map[string]*Session),
-		engine:   eng,
+		sessions:   make(map[string]*Session),
+		engine:     eng,
+		quoteState: &quotePairState{},
 	}
 }
 
@@ -69,6 +71,10 @@ func (m *Manager) Open(initialMode imev1.InputMode) *Session {
 	id := fmt.Sprintf("s-%d", m.nextID.Add(1))
 	sess := newSession(id, initialMode, m.engine)
 	m.mu.Lock()
+	if m.quoteState == nil {
+		m.quoteState = &quotePairState{}
+	}
+	sess.setQuoteState(m.quoteState)
 	sess.SetPhraseObserver(m.phraseObserver)
 	sess.SetFeedbackSink(m.feedbackSink)
 	sess.SetUserDictVersion(m.userDictVer)

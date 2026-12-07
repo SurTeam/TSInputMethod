@@ -172,3 +172,29 @@ func TestDecodeXiaoheThroughQuanpin(t *testing.T) {
 		t.Fatalf("xiaohe nihc -> %q candidates %#v", quanpin, cands)
 	}
 }
+
+func TestAnalyzeInputXiaoheNeverFallsBackToQuanpin(t *testing.T) {
+	for _, in := range []string{"fe", "fen", "pe", "fm", "bt"} {
+		analyzed := AnalyzeInput(SchemeXiaohe, in)
+		if !analyzed.FixedSplit {
+			t.Fatalf("%s must stay FixedSplit in xiaohe", in)
+		}
+		if len(analyzed.Syllables) != 0 || analyzed.Remainder != "" || analyzed.Joined != "" {
+			t.Fatalf("%s leaked quanpin: %#v", in, analyzed)
+		}
+	}
+	partial := AnalyzeInput(SchemeXiaohe, "uffen")
+	if !partial.FixedSplit || len(partial.Syllables) != 1 || partial.Syllables[0] != "shen" || partial.Remainder != "" {
+		t.Fatalf("uffen should keep valid prefix without quanpin remainder: %#v", partial)
+	}
+	full := AnalyzeInput(SchemeXiaohe, "ufffjnyj")
+	want := []string{"shen", "fen", "jiao", "yan"}
+	if !full.FixedSplit || full.Remainder != "" || len(full.Syllables) != len(want) {
+		t.Fatalf("ufffjnyj => %#v want %v", full, want)
+	}
+	for i := range want {
+		if full.Syllables[i] != want[i] {
+			t.Fatalf("ufffjnyj => %v want %v", full.Syllables, want)
+		}
+	}
+}

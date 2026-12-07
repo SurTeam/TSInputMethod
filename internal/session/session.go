@@ -44,6 +44,34 @@ type FeedbackSink interface {
 	AcceptFeedbackEvents([]FeedbackEvent)
 }
 
+type quotePairState struct {
+	mu         sync.Mutex
+	doubleOpen bool
+	singleOpen bool
+}
+
+func (q *quotePairState) nextDouble() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.doubleOpen {
+		q.doubleOpen = true
+		return "“"
+	}
+	q.doubleOpen = false
+	return "”"
+}
+
+func (q *quotePairState) nextSingle() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.singleOpen {
+		q.singleOpen = true
+		return "‘"
+	}
+	q.singleOpen = false
+	return "’"
+}
+
 type Session struct {
 	mu                      sync.Mutex
 	id                      string
@@ -58,8 +86,7 @@ type Session struct {
 	pageSize                uint32
 	selectedIndex           uint32
 	literal                 bool
-	quoteOpen               bool
-	singleOpen              bool
+	quoteState              *quotePairState
 	afterDigitPunct         bool
 	tempAsciiPunctCommitted bool
 	engine                  engine.Engine
@@ -92,7 +119,17 @@ func newSession(id string, mode imev1.InputMode, eng engine.Engine) *Session {
 		engine:        eng,
 		pageSize:      defaultPageSize,
 		contextWindow: defaultContextWindow,
+		quoteState:    &quotePairState{},
 	}
+}
+
+func (s *Session) setQuoteState(state *quotePairState) {
+	if s == nil || state == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quoteState = state
 }
 
 func (s *Session) SetPhraseObserver(observer PhraseObserver) {
@@ -434,21 +471,14 @@ func mapAsciiPunctuation(r rune) string {
 }
 
 func (s *Session) mapChinesePunctuationLocked(r rune) string {
+	if s.quoteState == nil {
+		s.quoteState = &quotePairState{}
+	}
 	switch r {
 	case '"', '“', '”':
-		if !s.quoteOpen {
-			s.quoteOpen = true
-			return "“"
-		}
-		s.quoteOpen = false
-		return "”"
+		return s.quoteState.nextDouble()
 	case '\'', '‘', '’':
-		if !s.singleOpen {
-			s.singleOpen = true
-			return "‘"
-		}
-		s.singleOpen = false
-		return "’"
+		return s.quoteState.nextSingle()
 	}
 	if mapped, ok := halfShapePunctuation[r]; ok {
 		return mapped

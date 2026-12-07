@@ -127,6 +127,38 @@ func TestFlypyLazyPagingReachesRareEntriesPastInitialBatch(t *testing.T) {
 	}
 }
 
+func TestFlypyShenFenJiaoYanWithRealDict(t *testing.T) {
+	eng := engine.NewPinyinEngine(loadIceDict(t))
+	eng.SetScheme(pinyin.SchemeXiaohe)
+	s := NewManager(eng).Open(imev1.InputMode_INPUT_MODE_CHINESE)
+
+	res := typeKeys(s, "ufffjnyj")
+	if topBareText(res) != "身份" {
+		t.Fatalf("ufffjnyj top=%q want 身份 candidates=%v", topBareText(res), candidateBareTexts(res))
+	}
+	soft := s.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "1"})
+	if soft.Commit != nil && soft.Commit.Text != "" {
+		t.Fatalf("selecting 身份 should soft-confirm, got commit %#v", soft.Commit)
+	}
+	if soft.Composition == nil || soft.Composition.Preedit != "身份jnyj" {
+		t.Fatalf("composition after 身份 = %#v", soft.Composition)
+	}
+	jiaoYanIndex := -1
+	for i, text := range candidateBareTexts(soft) {
+		if text == "校验" {
+			jiaoYanIndex = i
+			break
+		}
+	}
+	if jiaoYanIndex < 0 {
+		t.Fatalf("remaining jnyj missing 校验 candidates=%v", candidateBareTexts(soft))
+	}
+	fin := s.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: string(rune('1' + jiaoYanIndex))})
+	if fin.Commit == nil || fin.Commit.Text != "身份校验" {
+		t.Fatalf("final commit = %#v", fin.Commit)
+	}
+}
+
 func candN(r *KeyResult) int {
 	if r == nil || r.Candidates == nil {
 		return 0
