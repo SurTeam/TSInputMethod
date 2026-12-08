@@ -8,3 +8,4 @@
 | [0004](0004-macos-settings-xdg-config.md) | macOS Settings NSWindow + XDG `settings.json` persistence | Accepted |
 | [0005](0005-macos-daemon-login-lifecycle.md) | macOS daemon login-time lifecycle and soft ensure | Accepted |
 | [0006](0006-online-sgd-personalization.md) | Online SGD personalization + local user dictionary | Accepted |
+| [0007](0007-macos-per-app-input-mode.md) | macOS per-app default CN/EN + per-window mode memory | Accepted |

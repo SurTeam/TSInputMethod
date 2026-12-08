@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 
 final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
   NSTableViewDelegate, NSWindowDelegate
@@ -17,10 +18,15 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
   private let colorWell = NSColorWell()
   private let recordHint = NSTextField(labelWithString: "")
   private let scrollView = NSScrollView()
+  private let rulesTable = NSTableView()
+  private let rulesScrollView = NSScrollView()
+  private let rulesHint = NSTextField(labelWithString: "")
+  private let appColumnID = NSUserInterfaceItemIdentifier("app")
+  private let modeColumnID = NSUserInterfaceItemIdentifier("mode")
 
   private init() {
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
+      contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
       styleMask: [.titled, .closable, .miniaturizable],
       backing: .buffered,
       defer: false
@@ -46,7 +52,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
   }
 
   private func buildContent() -> NSView {
-    let root = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 420))
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 660))
 
     let hotkeyLabel = NSTextField(labelWithString: "CN/EN toggle hotkeys")
     hotkeyLabel.font = NSFont.boldSystemFont(ofSize: 13)
@@ -137,6 +143,48 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     colorWell.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(colorWell)
 
+    let rulesLabel = NSTextField(labelWithString: "Per-app default input mode")
+    rulesLabel.font = NSFont.boldSystemFont(ofSize: 13)
+    rulesLabel.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(rulesLabel)
+
+    rulesTable.allowsMultipleSelection = false
+    rulesTable.allowsEmptySelection = true
+    rulesTable.rowHeight = 26
+    rulesTable.dataSource = self
+    rulesTable.delegate = self
+    let appColumn = NSTableColumn(identifier: appColumnID)
+    appColumn.title = "App"
+    appColumn.width = 380
+    rulesTable.addTableColumn(appColumn)
+    let modeColumn = NSTableColumn(identifier: modeColumnID)
+    modeColumn.title = "Default"
+    modeColumn.width = 120
+    rulesTable.addTableColumn(modeColumn)
+
+    rulesScrollView.documentView = rulesTable
+    rulesScrollView.hasVerticalScroller = true
+    rulesScrollView.borderType = .bezelBorder
+    rulesScrollView.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(rulesScrollView)
+
+    let addAppButton = NSButton(title: "Add App…", target: self, action: #selector(addAppRule))
+    addAppButton.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(addAppButton)
+
+    let removeAppButton = NSButton(
+      title: "Remove", target: self, action: #selector(removeSelectedAppRule))
+    removeAppButton.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(removeAppButton)
+
+    rulesHint.stringValue =
+      "Listed apps reset to their default when switched to from another app; others remember the last mode per window."
+    rulesHint.textColor = .secondaryLabelColor
+    rulesHint.lineBreakMode = .byWordWrapping
+    rulesHint.maximumNumberOfLines = 2
+    rulesHint.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(rulesHint)
+
     let saveButton = NSButton(title: "Save", target: self, action: #selector(saveSettings))
     saveButton.keyEquivalent = "\r"
     saveButton.translatesAutoresizingMaskIntoConstraints = false
@@ -207,6 +255,24 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
       colorWell.widthAnchor.constraint(equalToConstant: 56),
       colorWell.heightAnchor.constraint(equalToConstant: 24),
 
+      rulesLabel.topAnchor.constraint(equalTo: colorLabel.bottomAnchor, constant: 22),
+      rulesLabel.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+
+      rulesScrollView.topAnchor.constraint(equalTo: rulesLabel.bottomAnchor, constant: 8),
+      rulesScrollView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+      rulesScrollView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+      rulesScrollView.heightAnchor.constraint(equalToConstant: 120),
+
+      addAppButton.topAnchor.constraint(equalTo: rulesScrollView.bottomAnchor, constant: 8),
+      addAppButton.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+
+      removeAppButton.centerYAnchor.constraint(equalTo: addAppButton.centerYAnchor),
+      removeAppButton.leadingAnchor.constraint(equalTo: addAppButton.trailingAnchor, constant: 8),
+
+      rulesHint.topAnchor.constraint(equalTo: addAppButton.bottomAnchor, constant: 6),
+      rulesHint.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+      rulesHint.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+
       cancelButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
       cancelButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
 
@@ -219,6 +285,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
 
   private func reloadUI() {
     bindingsTable.reloadData()
+    rulesTable.reloadData()
     columnsStepper.integerValue = draft.clampedColumns
     columnsField.stringValue = "\(draft.clampedColumns)"
     fontNameField.stringValue = draft.candidateFontName
@@ -230,11 +297,17 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
-    draft.modeToggleBindings.count
+    if tableView === rulesTable {
+      return draft.inputModeRules.count
+    }
+    return draft.modeToggleBindings.count
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView?
   {
+    if tableView === rulesTable {
+      return ruleCell(column: tableColumn, row: row)
+    }
     let cell = NSTableCellView()
     let text = NSTextField(
       labelWithString: describeBinding(draft.modeToggleBindings[row], row: row))
@@ -246,6 +319,84 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
       text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
     ])
     return cell
+  }
+
+  private func ruleCell(column: NSTableColumn?, row: Int) -> NSView? {
+    let rules = draft.inputModeRules
+    guard row >= 0, row < rules.count else {
+      return nil
+    }
+    let rule = rules[row]
+    if column?.identifier == modeColumnID {
+      let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+      popup.addItems(withTitles: ["中文", "English"])
+      popup.selectItem(at: rule.mode == .chinese ? 0 : 1)
+      popup.controlSize = .small
+      popup.tag = row
+      popup.target = self
+      popup.action = #selector(ruleModeChanged(_:))
+      return popup
+    }
+    let cell = NSTableCellView()
+    let name = AppDisplayName.resolve(bundleIdentifier: rule.bundleIdentifier)
+    let text = NSTextField(labelWithString: "\(name)  (\(rule.bundleIdentifier))")
+    text.lineBreakMode = .byTruncatingMiddle
+    text.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(text)
+    NSLayoutConstraint.activate([
+      text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+      text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+      text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+    ])
+    return cell
+  }
+
+  @objc private func ruleModeChanged(_ sender: NSPopUpButton) {
+    let rules = draft.inputModeRules
+    guard sender.tag >= 0, sender.tag < rules.count else {
+      return
+    }
+    let mode: InputModeDefault = sender.indexOfSelectedItem == 0 ? .chinese : .english
+    var updated = rules
+    updated[sender.tag].mode = mode
+    draft.appInputModeRules = updated
+  }
+
+  @objc private func addAppRule() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.application]
+    panel.allowsMultipleSelection = true
+    panel.canChooseDirectories = false
+    panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    panel.prompt = "Add"
+    guard panel.runModal() == .OK else {
+      return
+    }
+    var skipped: [String] = []
+    for url in panel.urls {
+      guard let bundle = Bundle(url: url)?.bundleIdentifier, !bundle.isEmpty else {
+        skipped.append(url.lastPathComponent)
+        continue
+      }
+      if draft.inputModeRuleMap[bundle] == nil {
+        draft.setInputModeRule(bundleIdentifier: bundle, mode: .chinese)
+      }
+    }
+    rulesTable.reloadData()
+    if !skipped.isEmpty {
+      rulesHint.stringValue = "No bundle identifier: \(skipped.joined(separator: ", "))"
+    }
+  }
+
+  @objc private func removeSelectedAppRule() {
+    var rules = draft.inputModeRules
+    let row = rulesTable.selectedRow
+    guard row >= 0, row < rules.count else {
+      return
+    }
+    rules.remove(at: row)
+    draft.appInputModeRules = rules
+    rulesTable.reloadData()
   }
 
   private func describeBinding(_ binding: PersistedModeToggleBinding, row: Int) -> String {

@@ -5,7 +5,7 @@ OUT := build/TSInputMethod.app/Contents
 SWIFTC ?= swiftc
 PROTO_LIBS := $(shell pkg-config --libs protobuf)
 
-.PHONY: all common app install uninstall clean
+.PHONY: all common app test install uninstall clean
 
 all: app
 
@@ -40,9 +40,18 @@ Sources/TSInputMethod/main.swift \
 						Sources/TSInputMethod/CandidatePanel.swift \
 						Sources/TSInputMethod/ModeToggleHotkeys.swift \
 						Sources/TSInputMethod/ConfigStore.swift \
+						Sources/TSInputMethod/InputModeMemory.swift \
+						Sources/TSInputMethod/InputModeContextResolver.swift \
 						Sources/TSInputMethod/AppNotifier.swift \
 						Sources/TSInputMethod/SettingsWindowController.swift \
 						Sources/TSInputMethod/InputController.swift
+
+test:
+	mkdir -p build/tests
+	$(SWIFTC) -o build/tests/InputModeMemoryTests \
+		Sources/TSInputMethod/InputModeMemory.swift \
+		Tests/InputModeMemoryTests/main.swift
+	./build/tests/InputModeMemoryTests
 
 install: app
 	./scripts/install.sh

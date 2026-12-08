@@ -55,14 +55,36 @@ struct TSIMESettings: Codable, Equatable {
   var candidateFontName: String
   var candidateFontSize: Double
   var highlightColorHex: String
+  var appInputModeRules: [AppInputModeRule]?
 
   static let `default` = TSIMESettings(
     modeToggleBindings: ModeToggleBinding.defaults.map(PersistedModeToggleBinding.from),
     candidateColumns: 9,
     candidateFontName: NSFont.systemFont(ofSize: 16).fontName,
     candidateFontSize: 16,
-    highlightColorHex: NSColor.controlAccentColor.tsimeHexString
+    highlightColorHex: NSColor.controlAccentColor.tsimeHexString,
+    appInputModeRules: []
   )
+
+  var inputModeRules: [AppInputModeRule] {
+    appInputModeRules ?? []
+  }
+
+  var inputModeRuleMap: [String: InputModeDefault] {
+    var map: [String: InputModeDefault] = [:]
+    for rule in inputModeRules where !rule.bundleIdentifier.isEmpty {
+      map[rule.bundleIdentifier] = rule.mode
+    }
+    return map
+  }
+
+  mutating func setInputModeRule(bundleIdentifier: String, mode: InputModeDefault?) {
+    var rules = inputModeRules.filter { $0.bundleIdentifier != bundleIdentifier }
+    if let mode {
+      rules.append(AppInputModeRule(bundleIdentifier: bundleIdentifier, mode: mode))
+    }
+    appInputModeRules = rules
+  }
 
   var clampedColumns: Int {
     min(9, max(1, candidateColumns))

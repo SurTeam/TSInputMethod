@@ -65,6 +65,7 @@ Do not promote a status without evidence. This foundation turn marks documentati
 - [0004-macos-settings-xdg-config.md](decisions/0004-macos-settings-xdg-config.md)
 - [0005-macos-daemon-login-lifecycle.md](decisions/0005-macos-daemon-login-lifecycle.md)
 - [0006-online-sgd-personalization.md](decisions/0006-online-sgd-personalization.md)
+- [0007-macos-per-app-input-mode.md](decisions/0007-macos-per-app-input-mode.md)
 
 ## Validation
 

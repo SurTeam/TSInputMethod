@@ -84,6 +84,11 @@ class TSInputController: IMKInputController {
     return outcome.consumed
   }
 
+  override func activateServer(_ sender: Any!) {
+    super.activateServer(sender)
+    restoreInputMode(client: sender ?? client())
+  }
+
   override func deactivateServer(_ sender: Any!) {
     commitCompositionLocally(client: sender ?? client())
     daemon.teardown()
@@ -109,6 +114,10 @@ class TSInputController: IMKInputController {
     restart.target = self
     menu.addItem(chinese)
     menu.addItem(english)
+    if let appDefault = currentAppDefaultMenuItem() {
+      menu.addItem(NSMenuItem.separator())
+      menu.addItem(appDefault)
+    }
     menu.addItem(NSMenuItem.separator())
     menu.addItem(settings)
     menu.addItem(restart)
@@ -120,12 +129,88 @@ class TSInputController: IMKInputController {
   }
 
   @objc private func enableChinese() {
-    daemon.setChineseMode(true)
+    setInputMode(chinese: true, client: client())
   }
 
   @objc private func enableEnglish() {
-    daemon.setChineseMode(false)
-    commitCompositionLocally(client: client())
+    setInputMode(chinese: false, client: client())
+  }
+
+  private func setInputMode(chinese: Bool, client: Any?) {
+    daemon.setChineseMode(chinese)
+    InputModeMemory.shared.record(chinese: chinese)
+    if !chinese {
+      commitCompositionLocally(client: client)
+    }
+  }
+
+  private func restoreInputMode(client: Any?) {
+    guard let context = InputModeContextResolver.context(for: client),
+      !InputModeContextResolver.isOwnBundle(context.bundleIdentifier)
+    else {
+      return
+    }
+    let resolved = InputModeMemory.shared.activate(
+      context, currentChinese: daemon.chineseMode, rules: ConfigStore.load().inputModeRuleMap)
+    if resolved != daemon.chineseMode {
+      setInputMode(chinese: resolved, client: client)
+    }
+  }
+
+  private func currentAppBundleIdentifier() -> String? {
+    guard let bundle = InputModeContextResolver.bundleIdentifier(of: client()),
+      !InputModeContextResolver.isOwnBundle(bundle)
+    else {
+      return nil
+    }
+    return bundle
+  }
+
+  private func currentAppDefaultMenuItem() -> NSMenuItem? {
+    guard let bundle = currentAppBundleIdentifier() else {
+      return nil
+    }
+    let rule = ConfigStore.load().inputModeRuleMap[bundle]
+    let name = AppDisplayName.resolve(bundleIdentifier: bundle)
+    let parent = NSMenuItem(title: "「\(name)」默认输入", action: nil, keyEquivalent: "")
+    let submenu = NSMenu(title: parent.title)
+    let entries: [(String, Selector, Bool)] = [
+      ("记住上次（不设默认）", #selector(clearCurrentAppDefault), rule == nil),
+      ("默认中文", #selector(setCurrentAppDefaultChinese), rule == .chinese),
+      ("默认英文", #selector(setCurrentAppDefaultEnglish), rule == .english),
+    ]
+    for (title, action, on) in entries {
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+      item.target = self
+      item.state = on ? .on : .off
+      submenu.addItem(item)
+    }
+    parent.submenu = submenu
+    return parent
+  }
+
+  @objc private func clearCurrentAppDefault() {
+    updateCurrentAppDefault(nil)
+  }
+
+  @objc private func setCurrentAppDefaultChinese() {
+    updateCurrentAppDefault(.chinese)
+  }
+
+  @objc private func setCurrentAppDefaultEnglish() {
+    updateCurrentAppDefault(.english)
+  }
+
+  private func updateCurrentAppDefault(_ mode: InputModeDefault?) {
+    guard let bundle = currentAppBundleIdentifier() else {
+      return
+    }
+    var settings = ConfigStore.load()
+    settings.setInputModeRule(bundleIdentifier: bundle, mode: mode)
+    try? ConfigStore.save(settings)
+    if let mode, mode.isChinese != daemon.chineseMode {
+      setInputMode(chinese: mode.isChinese, client: client())
+    }
   }
 
   @objc private func restartInputMethod() {
