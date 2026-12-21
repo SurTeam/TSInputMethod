@@ -1,6 +1,6 @@
 # Module: ipc
 
-**Status:** designed / documented — code **not yet implemented**.
+**Status:** implemented. See the [validation index](../../validation/index.md) for platform coverage.
 
 ## Goals
 
@@ -13,13 +13,15 @@
 - **In scope:** transport glue (UDS / Named Pipe), framing, encode/decode, connection lifecycle hooks.
 - **Out of scope:** compose/convert logic (engine), session policy beyond connection multiplexing, host IME APIs.
 
-## Source locations (planned)
+## Source locations
 
 | Path | Role |
 | --- | --- |
 | `cmd/tsimed` | Opens IPC listener via this module |
 | `internal/ipc` | Server, client, frame codec |
-| proto schemas (TBD under `internal/ipc` or `api/`) | Message definitions |
+| `proto/ime/v1/ime.proto` | Message definitions |
+| `platforms/common/CMakeLists.txt` | Generates C++ bindings in the build directory and builds the native IPC library |
+| `platforms/common/native` | Native client, framing and C API |
 
 ## Related
 

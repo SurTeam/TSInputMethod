@@ -32,11 +32,13 @@ Environment:
 
 See `tools/dictBuilder/README.md`.
 
-## Planned adapters
+## Native adapters
+
+The shared IPC build requires CMake, pkg-config, and matching Protobuf C++ libraries and `protoc`. CMake generates the C++ bindings from `proto/ime/v1/ime.proto` under the build directory's `generated/ime/v1` when the schema or compiler changes.
 
 | Platform | Expected build surface |
 | --- | --- |
-| macOS | Xcode / `xcodebuild` or documented script under `platforms/macos` |
+| macOS | `make -C platforms/macos app test` builds the IMKit app and runs the input mode tests |
 | Windows | MSBuild / documented script under `platforms/windows` |
 | Linux | CMake or meson as chosen by the Fcitx5 addon layout under `platforms/linux` |
 
