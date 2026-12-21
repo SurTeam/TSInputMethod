@@ -576,9 +576,6 @@ func (s *Session) commitSelectedCandidateLocked() *KeyResult {
 		return s.flushConfirmedLocked()
 	}
 	s.clearTempAsciiPunctLocked()
-	if s.literal {
-		return s.commitCompositionLocked()
-	}
 	candidates := s.snapshotCandidatesLocked()
 	if len(candidates) == 0 {
 		return s.commitCompositionLocked()
@@ -705,12 +702,6 @@ func (s *Session) selectByDigitLocked(digit rune) *KeyResult {
 	if abs < 0 || abs >= len(candidates) {
 		return s.refreshLocked()
 	}
-	if s.literal {
-		if index == 0 {
-			return s.commitCompositionLocked()
-		}
-		return s.refreshLocked()
-	}
 	return s.commitCandidateAtLocked(abs)
 }
 
@@ -779,8 +770,7 @@ func (s *Session) moveSelectionLocked(delta int) *KeyResult {
 
 func (s *Session) refreshLocked() *KeyResult {
 	s.generation++
-	list, hasMore, nextOffset := s.decodeInitialLocked()
-	s.storeSnapshotLocked(list, hasMore, nextOffset)
+	list := s.snapshotCandidatesLocked()
 	return &KeyResult{
 		Composition: s.compositionLocked(),
 		Candidates:  s.candidateListLocked(list),
@@ -805,40 +795,32 @@ func (s *Session) currentCandidatesLocked() []engine.Candidate {
 	return s.snapshotCandidatesLocked()
 }
 
-func (s *Session) decodeInitialLocked() ([]engine.Candidate, bool, int) {
-	if s.literal {
-		text := string(s.preedit)
-		if text == "" {
-			return nil, false, 0
-		}
-		return []engine.Candidate{{
-			Text:         text,
-			ConsumedKeys: len(s.preedit),
-		}}, false, 0
-	}
-	return s.decodePageLocked(0, defaultDecodeBatch)
-}
-
 func (s *Session) snapshotCandidatesLocked() []engine.Candidate {
 	if s.snapshot != nil && s.snapshot.Generation == s.generation && s.snapshot.Preedit == string(s.preedit) {
 		return s.snapshot.Candidates
 	}
-	list, hasMore, nextOffset := s.decodeInitialLocked()
-	s.storeSnapshotLocked(list, hasMore, nextOffset)
-	return list
-}
-
-func (s *Session) storeSnapshotLocked(list []engine.Candidate, hasMore bool, nextOffset int) {
+	var list []engine.Candidate
+	var hasMore bool
+	var nextOffset int
+	if !s.literal {
+		list, hasMore, nextOffset = s.decodePageLocked(0, defaultDecodeBatch)
+	}
+	raw := len(s.preedit) > 0 && len(list) == 0 && !hasMore
+	if raw {
+		list = []engine.Candidate{{Text: string(s.preedit), ConsumedKeys: len(s.preedit)}}
+	}
 	s.snapshot = &candidateSnapshot{
 		Preedit:          string(s.preedit),
 		EffectiveContext: s.effectiveContextLocked(),
 		Generation:       s.generation,
 		Candidates:       cloneCandidates(list),
+		RawPreedit:       raw,
 		HasMore:          hasMore,
 		NextOffset:       nextOffset,
 		RankingVersion:   s.rankingVersion,
 		UserDictVersion:  s.userDictVersion,
 	}
+	return list
 }
 
 func (s *Session) ensurePageLoadedLocked(targetPage int) {
@@ -995,9 +977,6 @@ func (s *Session) SelectCandidate(generation uint64, index uint32) (*KeyResult, 
 		return s.refreshLocked(), true
 	}
 	s.selectedIndex = index
-	if s.literal {
-		return s.commitCompositionLocked(), true
-	}
 	return s.commitCandidateAtLocked(abs), true
 }
 
@@ -1005,6 +984,9 @@ func (s *Session) commitCandidateAtLocked(index int) *KeyResult {
 	candidates := s.snapshotCandidatesLocked()
 	if index < 0 || index >= len(candidates) {
 		return s.refreshLocked()
+	}
+	if s.snapshot.RawPreedit {
+		return s.commitCompositionLocked()
 	}
 	s.recordPendingFromSnapshotLocked(index)
 	return s.commitCandidateLocked(candidates[index])
@@ -1097,8 +1079,7 @@ func (s *Session) commitCandidateLocked(cand engine.Candidate) *KeyResult {
 	s.literal = false
 	s.generation++
 	if remainder != "" {
-		list, hasMore, nextOffset := s.decodeInitialLocked()
-		s.storeSnapshotLocked(list, hasMore, nextOffset)
+		list := s.snapshotCandidatesLocked()
 		return &KeyResult{
 			Composition: s.compositionLocked(),
 			Candidates:  s.candidateListLocked(list),

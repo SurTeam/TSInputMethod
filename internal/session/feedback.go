@@ -7,6 +7,7 @@ type candidateSnapshot struct {
 	EffectiveContext string
 	Generation       uint64
 	Candidates       []engine.Candidate
+	RawPreedit       bool
 	HasMore          bool
 	NextOffset       int
 	RankingVersion   uint64

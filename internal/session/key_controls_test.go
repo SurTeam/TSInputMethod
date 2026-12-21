@@ -3,6 +3,7 @@ package session
 import (
 	"testing"
 
+	"github.com/SurTeam/TSInputMethod/internal/engine"
 	imev1 "github.com/SurTeam/TSInputMethod/proto/ime/v1"
 )
 
@@ -309,5 +310,38 @@ func TestQuotePairSurvivesPasteAndSessionReopen(t *testing.T) {
 	closeSingle := s3.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: "'"})
 	if closeSingle.Commit == nil || closeSingle.Commit.Text != "’" {
 		t.Fatalf("closing single quote after session reopen = %#v", closeSingle)
+	}
+}
+
+func TestUnmatchedLowercaseCandidate(t *testing.T) {
+	for _, selection := range []string{" ", "1", "click"} {
+		s := NewManager(testEngine()).Open(imev1.InputMode_INPUT_MODE_CHINESE)
+		var res *KeyResult
+		for i, ch := range "zoom" {
+			res = s.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: string(ch)})
+			if res.Candidates == nil || len(res.Candidates.Candidates) != 1 || bareCandidateText(res.Candidates.Candidates[0].Text) != "zoom"[:i+1] {
+				t.Fatalf("after %q candidates = %#v", "zoom"[:i+1], res.Candidates)
+			}
+		}
+		if selection == "click" {
+			res, _ = s.SelectCandidate(res.Candidates.Generation, 0)
+		} else {
+			res = s.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: selection})
+		}
+		if res == nil || res.Commit == nil || res.Commit.Text != "zoom" || len(res.Candidates.GetCandidates()) != 0 {
+			t.Fatalf("selection %q result = %#v", selection, res)
+		}
+	}
+}
+
+func TestUnmatchedLowercaseKeepsDecoding(t *testing.T) {
+	eng := &fakeDecodeEngine{lists: [][]engine.Candidate{nil, {{Text: "你"}}, nil, {{Text: "你"}}}}
+	s := NewManager(eng).Open(imev1.InputMode_INPUT_MODE_CHINESE)
+	for _, ch := range []string{"n", "i", "x"} {
+		s.HandleKey(&imev1.KeyEvent{KeyDown: true, Characters: ch})
+	}
+	res := s.HandleKey(&imev1.KeyEvent{KeyDown: true, KeyCode: keyDelete})
+	if len(res.Candidates.GetCandidates()) == 0 || bareCandidateText(res.Candidates.Candidates[0].Text) != "你" {
+		t.Fatalf("pinyin candidates = %#v", res.Candidates)
 	}
 }
